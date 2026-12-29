@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.traineeid.app.data.PdfExportResult
 import com.traineeid.app.data.TraineeIdRepository
 import com.traineeid.app.model.TraineeIdCard
+import com.traineeid.app.util.ImageHelper
 import com.traineeid.app.util.TraineeIdValidator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,11 +20,13 @@ import java.io.File
 
 data class PendingPhotoCapture(
     val sourceFile: File? = null,
-    val sourceUri: Uri? = null
+    val sourceUri: Uri? = null,
+    val fromInAppCamera: Boolean = false
 )
 
 data class MainUiState(
     val cards: List<TraineeIdCard> = emptyList(),
+    val isCameraOpen: Boolean = false,
     val pendingCapture: PendingPhotoCapture? = null,
     val selectedCard: TraineeIdCard? = null,
     val lastPdfExport: PdfExportResult? = null,
@@ -34,40 +37,83 @@ data class MainUiState(
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    val repository = TraineeIdRepository(application.applicationContext)
+    private val appContext = application.applicationContext
+    val repository = TraineeIdRepository(appContext)
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
-
-    // Held across camera Activity launch so Activity recreation doesn't lose the temp file path
-    private var activeCameraFile: File? = null
 
     init {
         refreshCards()
     }
 
-    fun prepareCameraCaptureUri(): Uri {
-        val (file, uri) = repository.createTempCameraCapture()
-        activeCameraFile = file
-        return uri
+    fun openCamera() {
+        _uiState.update { it.copy(isCameraOpen = true) }
     }
 
-    fun onCameraCaptureResult(success: Boolean) {
-        val file = activeCameraFile
-        if (success && file != null && file.exists() && file.length() > 0L) {
+    fun closeCamera() {
+        _uiState.update { it.copy(isCameraOpen = false) }
+    }
+
+    fun onInAppPhotoCaptured(file: File) {
+        if (file.exists() && file.length() > 0L) {
             _uiState.update {
-                it.copy(pendingCapture = PendingPhotoCapture(sourceFile = file))
+                it.copy(
+                    isCameraOpen = false,
+                    pendingCapture = PendingPhotoCapture(
+                        sourceFile = file,
+                        fromInAppCamera = true
+                    )
+                )
             }
         } else {
-            file?.delete()
-            activeCameraFile = null
+            file.delete()
+            _uiState.update {
+                it.copy(
+                    isCameraOpen = false,
+                    snackbarMessage = "Captured photo was empty. Please try again."
+                )
+            }
         }
     }
 
     fun onGalleryImageSelected(uri: Uri?) {
-        if (uri != null) {
+        if (uri == null) return
+        viewModelScope.launch {
             _uiState.update {
-                it.copy(pendingCapture = PendingPhotoCapture(sourceUri = uri))
+                it.copy(
+                    isCameraOpen = false,
+                    isBusy = true,
+                    busyMessage = "Loading selected photo..."
+                )
+            }
+            // Copy URI bytes once into local cache immediately so decoding never fails later
+            val localFile = withContext(Dispatchers.IO) {
+                ImageHelper.copyUriToTempFile(appContext, uri)
+            }
+            if (localFile != null) {
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyMessage = "",
+                        pendingCapture = PendingPhotoCapture(
+                            sourceFile = localFile,
+                            fromInAppCamera = false
+                        )
+                    )
+                }
+            } else {
+                // Fallback to passing URI directly if copying failed
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyMessage = "",
+                        pendingCapture = PendingPhotoCapture(
+                            sourceUri = uri,
+                            fromInAppCamera = false
+                        )
+                    )
+                }
             }
         }
     }
@@ -75,8 +121,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissPendingCapture() {
         val pending = _uiState.value.pendingCapture
         pending?.sourceFile?.delete()
-        activeCameraFile = null
         _uiState.update { it.copy(pendingCapture = null) }
+    }
+
+    fun retakePendingCapture() {
+        val pending = _uiState.value.pendingCapture
+        pending?.sourceFile?.delete()
+        _uiState.update { it.copy(pendingCapture = null, isCameraOpen = true) }
     }
 
     fun confirmIdAndGenerateCard(rawInput: String) {
@@ -104,7 +155,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 capture.sourceFile?.delete()
-                activeCameraFile = null
 
                 val updatedCards = withContext(Dispatchers.IO) { repository.loadAllCards() }
                 _uiState.update {
@@ -118,7 +168,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 capture.sourceFile?.delete()
-                activeCameraFile = null
                 _uiState.update {
                     it.copy(
                         isBusy = false,

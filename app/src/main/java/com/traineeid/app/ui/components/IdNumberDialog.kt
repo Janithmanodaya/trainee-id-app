@@ -57,6 +57,7 @@ fun IdNumberDialog(
     capture: PendingPhotoCapture,
     existingIds: Set<String>,
     onDismiss: () -> Unit,
+    onRetake: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -196,8 +197,14 @@ fun IdNumberDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+            if (capture.fromInAppCamera) {
+                TextButton(onClick = onRetake) {
+                    Text("Retake")
+                }
+            } else {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
             }
         }
     )

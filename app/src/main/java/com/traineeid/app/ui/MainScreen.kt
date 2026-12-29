@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -76,6 +77,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traineeid.app.data.PdfExportResult
 import com.traineeid.app.model.TraineeIdCard
+import com.traineeid.app.ui.camera.PortraitCameraScreen
 import com.traineeid.app.ui.components.CardPreviewDialog
 import com.traineeid.app.ui.components.IdNumberDialog
 import com.traineeid.app.util.IdCardSpec
@@ -89,18 +91,11 @@ fun MainScreen(viewModel: MainViewModel) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val takePictureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        viewModel.onCameraCaptureResult(success)
-    }
-
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            val uri = viewModel.prepareCameraCaptureUri()
-            takePictureLauncher.launch(uri)
+            viewModel.openCamera()
         } else {
             viewModel.showMessage("Camera permission is required to take trainee photos.")
         }
@@ -112,14 +107,13 @@ fun MainScreen(viewModel: MainViewModel) {
         viewModel.onGalleryImageSelected(uri)
     }
 
-    fun launchCamera() {
+    fun launchInAppCamera() {
         val granted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            val uri = viewModel.prepareCameraCaptureUri()
-            takePictureLauncher.launch(uri)
+            viewModel.openCamera()
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
@@ -131,6 +125,22 @@ fun MainScreen(viewModel: MainViewModel) {
             snackbarHostState.showSnackbar(msg)
             viewModel.consumeSnackbarMessage()
         }
+    }
+
+    if (uiState.isCameraOpen) {
+        BackHandler {
+            viewModel.closeCamera()
+        }
+        PortraitCameraScreen(
+            onPhotoCaptured = { file -> viewModel.onInAppPhotoCaptured(file) },
+            onPickFromGallery = { galleryPickerLauncher.launch("image/*") },
+            onClose = { viewModel.closeCamera() },
+            onError = { errorMsg ->
+                viewModel.closeCamera()
+                viewModel.showMessage(errorMsg)
+            }
+        )
+        return
     }
 
     Scaffold(
@@ -198,7 +208,7 @@ fun MainScreen(viewModel: MainViewModel) {
                     }
 
                     Button(
-                        onClick = { launchCamera() },
+                        onClick = { launchInAppCamera() },
                         enabled = !uiState.isBusy,
                         modifier = Modifier.weight(0.58f)
                     ) {
@@ -221,7 +231,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 .background(MaterialTheme.colorScheme.background)
         ) {
             if (uiState.cards.isEmpty()) {
-                EmptyStateView(onTakePhoto = { launchCamera() })
+                EmptyStateView(onTakePhoto = { launchInAppCamera() })
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
                     ExportSummaryBanner(
@@ -286,6 +296,7 @@ fun MainScreen(viewModel: MainViewModel) {
             capture = capture,
             existingIds = uiState.cards.map { it.idNumber }.toSet(),
             onDismiss = { viewModel.dismissPendingCapture() },
+            onRetake = { viewModel.retakePendingCapture() },
             onConfirm = { validId -> viewModel.confirmIdAndGenerateCard(validId) }
         )
     }

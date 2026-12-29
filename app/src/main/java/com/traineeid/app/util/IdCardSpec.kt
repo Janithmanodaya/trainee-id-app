@@ -19,6 +19,11 @@ object IdCardSpec {
     const val CARD_WIDTH_MM = 53.98f
     const val CARD_HEIGHT_MM = 85.60f
 
+    // Portrait photo box dimensions inside the ID card (mm)
+    const val PHOTO_WIDTH_MM = 34.0f
+    const val PHOTO_HEIGHT_MM = 41.5f
+    const val PHOTO_ASPECT_RATIO = PHOTO_WIDTH_MM / PHOTO_HEIGHT_MM
+
     // 300 DPI raster dimensions for crisp PNG export & preview (~638 x 1011 px)
     const val RENDER_DPI = 300f
     val CARD_WIDTH_PX: Int = mmToPixels(CARD_WIDTH_MM, RENDER_DPI)
